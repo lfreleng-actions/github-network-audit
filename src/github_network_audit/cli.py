@@ -8,8 +8,8 @@ from __future__ import annotations
 import logging
 import sys
 from pathlib import Path
+from typing import Literal
 
-import click
 import typer
 from rich.console import Console
 
@@ -178,13 +178,10 @@ def report(
         Path("."),
         help="Directory with cached data.",
     ),
-    output_format: str = typer.Option(
+    output_format: Literal["all", "json", "csv", "md"] = typer.Option(
         "all",
         help="Output format: md, csv, json, or all.",
-        click_type=click.Choice(
-            ["all", "json", "csv", "md"],
-            case_sensitive=False,
-        ),
+        case_sensitive=False,
     ),
     repo: str | None = typer.Option(
         None,
