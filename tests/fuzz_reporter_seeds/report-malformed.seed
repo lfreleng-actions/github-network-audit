@@ -1,0 +1,42 @@
+{
+  "id": "run",
+  "repo": "org/repo",
+  "jobs": [
+    null,
+    [],
+    {
+      "steps": null
+    },
+    {
+      "steps": [
+        null,
+        {
+          "tools": null
+        },
+        {
+          "tools": [
+            {},
+            {
+              "endpoints": null
+            },
+            {
+              "name": "valid",
+              "endpoints": [
+                null,
+                [],
+                {
+                  "domainName": null,
+                  "port": "443"
+                },
+                {
+                  "domainName": "valid.example",
+                  "port": 443
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

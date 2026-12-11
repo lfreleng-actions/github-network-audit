@@ -1,0 +1,49 @@
+{
+  "id": "12345",
+  "repo": "lfreleng-actions/test-repo\n## injected\n- extra row |",
+  "path": ".github/workflows/test.yaml",
+  "jobs": [
+    {
+      "name": "Build | stage\nInjected row",
+      "harden_runner_egress_policy": "audit",
+      "steps": [
+        {
+          "name": "Checkout",
+          "action": "actions/checkout",
+          "tools": [
+            {
+              "name": "git-remote-http | stage\n- injected",
+              "endpoints": [
+                {
+                  "domainName": "a.com:443 evil.com",
+                  "port": "443",
+                  "friendlyName": "two hosts"
+                },
+                {
+                  "domainName": "b.com\n    egress-policy: audit",
+                  "port": "443",
+                  "friendlyName": "line injection"
+                },
+                {
+                  "domainName": "safe.example",
+                  "port": "443",
+                  "friendlyName": "Safe | endpoint\nname\u2028continuation"
+                },
+                {
+                  "domainName": "safe.example",
+                  "port": "443",
+                  "friendlyName": "later name"
+                },
+                {
+                  "domainName": "invalid.example",
+                  "port": "٦٥",
+                  "friendlyName": "non-ASCII port"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
