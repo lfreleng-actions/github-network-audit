@@ -1,6 +1,6 @@
 {
   "id": "12345",
-  "repo": "lfreleng-actions/test-repo",
+  "repo": "lfreleng-actions/test-repo\n## injected\n- extra row |",
   "path": ".github/workflows/test.yaml",
   "jobs": [
     {
@@ -12,7 +12,7 @@
           "action": "actions/checkout",
           "tools": [
             {
-              "name": "git-remote-http",
+              "name": "git-remote-http | stage\n- injected",
               "endpoints": [
                 {
                   "domainName": "a.com:443 evil.com",
@@ -27,7 +27,7 @@
                 {
                   "domainName": "safe.example",
                   "port": "443",
-                  "friendlyName": "Safe | endpoint\nname"
+                  "friendlyName": "Safe | endpoint\nname\u2028continuation"
                 },
                 {
                   "domainName": "safe.example",

@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import csv
 import json
 import sys
 from pathlib import Path
@@ -18,10 +19,6 @@ from tests.fuzz_reporter import check_report, fuzz_one_input
 SEEDS = sorted(Path(__file__).with_name("fuzz_reporter_seeds").glob("*.seed"))
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="reporter fixes pending, including Actions-expression rejection",
-)
 def test_seed_corpus_satisfies_report_contract() -> None:
     """Every checked-in seed must hold under the documented report contract."""
     assert SEEDS
@@ -29,7 +26,6 @@ def test_seed_corpus_satisfies_report_contract() -> None:
         fuzz_one_input(seed.read_bytes())
 
 
-@pytest.mark.xfail(strict=True, reason="Malformed cached run details are not handled yet")
 def test_collector_skips_non_object_cached_runs(tmp_path: Path) -> None:
     """Malformed cache entries do not stop valid reports from being collected."""
     run_directory = tmp_path / "test-org" / "test-repo" / "runs"
@@ -48,7 +44,6 @@ def test_collector_skips_non_object_cached_runs(tmp_path: Path) -> None:
     assert endpoints[0]["domain"] == "example.org"
 
 
-@pytest.mark.xfail(strict=True, reason="oversized cached integer IDs abort collection")
 def test_collector_skips_cached_runs_with_oversized_numeric_ids(tmp_path: Path) -> None:
     """A malformed cached run ID does not stop valid runs from being collected."""
     run_directory = tmp_path / "test-org" / "test-repo" / "runs"
@@ -67,9 +62,9 @@ def test_collector_skips_cached_runs_with_oversized_numeric_ids(tmp_path: Path) 
     assert endpoints[0]["domain"] == "example.org"
 
 
-@pytest.mark.xfail(strict=True, reason="CSV oracle uses the default field-size limit")
 def test_fuzz_oracle_accepts_csv_fields_larger_than_default_limit() -> None:
     """A valid report with a long friendly name remains valid CSV."""
+    old_field_limit = csv.field_size_limit()
     run_detail = {
         "id": "1",
         "jobs": [
@@ -94,6 +89,24 @@ def test_fuzz_oracle_accepts_csv_fields_larger_than_default_limit() -> None:
     }
 
     fuzz_one_input(json.dumps(run_detail).encode())
+    assert csv.field_size_limit() == old_field_limit
+
+
+def test_generate_reports_preserves_surrogates_in_json(tmp_path: Path) -> None:
+    """Default report generation writes raw surrogate fields as valid UTF-8 JSON."""
+    run_directory = tmp_path / "test-org" / "test-repo" / "runs"
+    run_directory.mkdir(parents=True)
+    seed = Path(__file__).with_name("fuzz_reporter_seeds") / "report-surrogate.seed"
+    (run_directory / "run.json").write_bytes(seed.read_bytes())
+
+    reporter = NetworkAuditReporter(org="test-org", output_dir=tmp_path)
+    allowlist = reporter.generate_reports()
+
+    raw = json.loads((reporter.base_dir / "all_endpoints.json").read_text(encoding="utf-8"))
+    assert raw[0]["domain"] == "bad\ud800.example"
+    assert json.loads((reporter.base_dir / "allowlist.json").read_text(encoding="utf-8")) == allowlist
+    assert (reporter.base_dir / "allowlist.csv").exists()
+    assert (reporter.base_dir / "allowlist.md").exists()
 
 
 def test_oracle_rejects_a_wrong_markdown_report(tmp_path: Path) -> None:
@@ -132,12 +145,18 @@ def test_oracle_rejects_a_wrong_markdown_report(tmp_path: Path) -> None:
     csv_path = tmp_path / "allowlist.csv"
     reporter._write_markdown(allowlist, markdown_path)
     reporter._write_csv(allowlist, csv_path)
-    markdown = markdown_path.read_text(encoding="utf-8")
-    csv_text = csv_path.read_text(encoding="utf-8")
+    markdown = markdown_path.read_bytes().decode("utf-8")
+    csv_text = csv_path.read_bytes().decode("utf-8")
 
-    check_report(run_detail, endpoints, allowlist, markdown, csv_text)
+    endpoints_json = json.dumps(endpoints)
+    allowlist_json = json.dumps(allowlist)
+    check_report(run_detail, endpoints, allowlist, markdown, csv_text, endpoints_json, allowlist_json)
     with pytest.raises(AssertionError):
-        check_report(run_detail, endpoints, allowlist, "wrong report", csv_text)
+        check_report(run_detail, endpoints, allowlist, "wrong report", csv_text, endpoints_json, allowlist_json)
+    with pytest.raises(AssertionError):
+        check_report(run_detail, endpoints, allowlist, markdown, csv_text, "[]", allowlist_json)
+    with pytest.raises(AssertionError):
+        check_report(run_detail, endpoints, allowlist, markdown, csv_text, endpoints_json, "[]")
 
 
 def test_fuzz_entrypoint_ignores_non_json_bytes() -> None:
@@ -197,7 +216,11 @@ def test_oracle_rejects_extractor_that_mutates_input(monkeypatch: pytest.MonkeyP
         run_detail.clear()
         return []
 
-    monkeypatch.setattr(fuzz_reporter, "extract_endpoints_from_run", mutating_extractor)
+    monkeypatch.setattr(
+        fuzz_reporter,
+        "_reporter_api",
+        lambda: (NetworkAuditReporter, mutating_extractor),
+    )
     run_detail = {
         "jobs": [
             {
@@ -235,10 +258,6 @@ def test_fuzz_entrypoint_ignores_deeply_nested_json() -> None:
     fuzz_one_input(data)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="the fuzz entrypoint cannot inject the reporter extractor yet",
-)
 def test_fuzz_entrypoint_does_not_hide_reporter_recursion_errors(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

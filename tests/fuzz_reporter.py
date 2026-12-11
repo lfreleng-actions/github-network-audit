@@ -15,8 +15,6 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from github_network_audit.reporter import NetworkAuditReporter, extract_endpoints_from_run
-
 _SEED_DIR = Path(__file__).with_name("fuzz_reporter_seeds")
 _CSV_FIELDS = [
     "endpoint",
@@ -29,6 +27,17 @@ _CSV_FIELDS = [
     "workflows",
     "actions",
 ]
+_REPORTER_API: tuple[Any, Any] | None = None
+
+
+def _reporter_api() -> tuple[Any, Any]:
+    """Load reporter symbols lazily so Atheris can instrument their module."""
+    global _REPORTER_API
+    if _REPORTER_API is None:
+        from github_network_audit.reporter import NetworkAuditReporter, extract_endpoints_from_run
+
+        _REPORTER_API = (NetworkAuditReporter, extract_endpoints_from_run)
+    return _REPORTER_API
 
 
 def _text(value: object) -> str:
@@ -72,10 +81,12 @@ def _expected_endpoints(run_detail: object) -> list[dict[str, str]]:
                 for endpoint in endpoint_list:
                     if not isinstance(endpoint, dict):
                         continue
+                    domain = endpoint.get("domainName", "")
+                    port = endpoint.get("port", "")
                     expected.append(
                         {
-                            "domain": _text(endpoint.get("domainName", "")),
-                            "port": _text(endpoint.get("port", "")),
+                            "domain": domain if isinstance(domain, str) else "",
+                            "port": port if isinstance(port, str) else "",
                             "friendly_name": _text(endpoint.get("friendlyName", "")),
                             "process": _text(tool.get("name", "")),
                             "step": _text(step.get("name", "")),
@@ -102,8 +113,10 @@ def _expected_allowlist(endpoints: list[dict[str, str]]) -> list[dict[str, Any]]
             or any(not char.isprintable() or char.isspace() or char in "|`\\\\" for char in domain)
             or not port.isascii()
             or not port.isdecimal()
-            or not 1 <= int(port) <= 65535
         ):
+            continue
+        significant_port = port.lstrip("0")
+        if not significant_port or len(significant_port) > 5 or int(significant_port) > 65535:
             continue
         key = (domain, port)
         if key not in grouped:
@@ -145,14 +158,29 @@ def _expected_allowlist(endpoints: list[dict[str, str]]) -> list[dict[str, Any]]
 
 def _markdown_cell(value: str) -> str:
     """Encode table syntax characters without introducing table structure."""
-    return (
-        value.replace("&", "&amp;")
-        .replace("|", "&#124;")
-        .replace("<", "&lt;")
-        .replace(">", "&gt;")
-        .replace("\r", "&#13;")
-        .replace("\n", "&#10;")
-    )
+    escapes = {
+        "&": "&amp;",
+        "|": "&#124;",
+        "<": "&lt;",
+        ">": "&gt;",
+        "`": "&#96;",
+        "\\": "&#92;",
+        "*": "&#42;",
+        "_": "&#95;",
+        "[": "&#91;",
+        "]": "&#93;",
+        "\r": "&#13;",
+        "\n": "&#10;",
+    }
+    escaped: list[str] = []
+    for char in value:
+        if char in escapes:
+            escaped.append(escapes[char])
+        elif not char.isprintable():
+            escaped.append(f"&#{ord(char)};")
+        else:
+            escaped.append(char)
+    return "".join(escaped)
 
 
 def check_report(
@@ -161,14 +189,27 @@ def check_report(
     allowlist: object,
     markdown: str,
     csv_text: str,
+    endpoints_json: str,
+    allowlist_json: str,
 ) -> None:
-    """Check extraction, deduplication, and both rendered report contracts."""
+    """Check extraction, deduplication, and rendered report contracts."""
     expected_endpoints = _expected_endpoints(run_detail)
     assert type(endpoints) is list
+    assert all(type(endpoint) is dict for endpoint in endpoints)
     assert endpoints == expected_endpoints
 
     expected_allowlist = _expected_allowlist(expected_endpoints)
     assert type(allowlist) is list
+    for entry in allowlist:
+        assert type(entry) is dict
+        assert type(entry["domain"]) is str
+        assert type(entry["port"]) is str
+        assert type(entry["endpoint"]) is str
+        assert type(entry["friendly_name"]) is str
+        assert type(entry["repo_count"]) is int
+        for field in ("processes", "repos", "workflows", "actions"):
+            assert type(entry[field]) is list
+            assert all(type(value) is str for value in entry[field])
     assert allowlist == expected_allowlist
 
     # The code block is consumed as one whitespace-separated token per line.
@@ -203,11 +244,34 @@ def check_report(
     assert all(row.count("|") == 5 for row in rows)
     assert rows == expected_rows
 
+    repo_endpoints: dict[str, list[dict[str, Any]]] = {}
+    for entry in expected_allowlist:
+        for repo in entry["repos"]:
+            repo_endpoints.setdefault(repo, []).append(entry)
+    expected_breakdown = ["## Per-Repository Breakdown", ""]
+    for repo_name in sorted(repo_endpoints):
+        short = repo_name.split("/")[-1] if "/" in repo_name else repo_name
+        expected_breakdown.extend([f"### {_markdown_cell(short)}", ""])
+        for entry in repo_endpoints[repo_name]:
+            processes = ", ".join(entry["processes"])
+            expected_breakdown.append(f"- `{entry['endpoint']}` ({_markdown_cell(processes)})")
+        expected_breakdown.append("")
+    expected_breakdown.append("")
+    breakdown_start = markdown_lines.index("## Per-Repository Breakdown")
+    assert markdown_lines[breakdown_start:] == expected_breakdown[:-1]
+
     # Strict round-tripping also rejects lone surrogates in either report.
     assert markdown.encode("utf-8").decode("utf-8") == markdown
     assert csv_text.encode("utf-8").decode("utf-8") == csv_text
-    reader = csv.DictReader(io.StringIO(csv_text))
-    assert reader.fieldnames == _CSV_FIELDS
+    old_field_limit = csv.field_size_limit()
+    try:
+        csv.field_size_limit(max(old_field_limit, len(csv_text)))
+        reader = csv.DictReader(io.StringIO(csv_text, newline=""))
+        assert reader.fieldnames == _CSV_FIELDS
+        csv_rows = list(reader)
+    finally:
+        csv.field_size_limit(old_field_limit)
+
     expected_csv = [
         {
             "endpoint": entry["endpoint"],
@@ -222,7 +286,10 @@ def check_report(
         }
         for entry in expected_allowlist
     ]
-    assert list(reader) == expected_csv
+    assert all(type(row) is dict for row in csv_rows)
+    assert csv_rows == expected_csv
+    assert json.loads(endpoints_json) == expected_endpoints
+    assert json.loads(allowlist_json) == expected_allowlist
 
 
 def _loads(data: bytes) -> object:
@@ -253,31 +320,58 @@ def _fuzz_one_input(data: bytes) -> None:
 
     if not isinstance(run_detail, dict):
         return
-    endpoints = extract_endpoints_from_run(run_detail)
-    reporter = NetworkAuditReporter(org="fuzz", output_dir=Path(tempfile.gettempdir()))
+    reporter_type, extract = _reporter_api()
+    endpoints = extract(run_detail)
+    reporter = reporter_type(org="fuzz", output_dir=Path(tempfile.gettempdir()))
     allowlist = reporter._build_allowlist(endpoints)
     with tempfile.TemporaryDirectory() as temporary_directory:
         root = Path(temporary_directory)
         markdown_path = root / "allowlist.md"
         csv_path = root / "allowlist.csv"
+        endpoints_path = root / "all_endpoints.json"
+        allowlist_path = root / "allowlist.json"
         reporter._write_markdown(allowlist, markdown_path)
         reporter._write_csv(allowlist, csv_path)
+        reporter._write_json(endpoints, endpoints_path)
+        reporter._write_json(allowlist, allowlist_path)
         check_report(
             _loads(data),
             endpoints,
             allowlist,
-            markdown_path.read_text(encoding="utf-8"),
-            csv_path.read_text(encoding="utf-8"),
+            markdown_path.read_bytes().decode("utf-8"),
+            csv_path.read_bytes().decode("utf-8"),
+            endpoints_path.read_bytes().decode("utf-8"),
+            allowlist_path.read_bytes().decode("utf-8"),
         )
 
 
 def main() -> None:
     """Start libFuzzer when Atheris is installed."""
     arguments = sys.argv[1:]
+    seed_directory = None
     if not any(Path(argument).is_file() for argument in arguments):
-        arguments.append(str(_SEED_DIR))
+        seed_directory = tempfile.TemporaryDirectory()
+        corpus_path = Path(seed_directory.name)
+        for seed in _SEED_DIR.glob("*.seed"):
+            (corpus_path / seed.name).write_bytes(seed.read_bytes())
+        arguments.append(str(corpus_path))
     import atheris
 
+    instrument_imports = vars(atheris)["instrument_imports"]
+    instrument_func = vars(atheris)["instrument_func"]
+    with instrument_imports():
+        _reporter_api()
+    for function in (
+        _text,
+        _expected_endpoints,
+        _expected_allowlist,
+        _markdown_cell,
+        check_report,
+        _loads,
+        _fuzz_one_input,
+        fuzz_one_input,
+    ):
+        instrument_func(function)
     atheris.Setup([sys.argv[0], *arguments], fuzz_one_input)
     atheris.Fuzz()
 
