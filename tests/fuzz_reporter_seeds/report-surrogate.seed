@@ -1,0 +1,28 @@
+{
+  "jobs": [
+    {
+      "name": "name \ud800",
+      "steps": [
+        {
+          "tools": [
+            {
+              "name": "process \udfff",
+              "endpoints": [
+                {
+                  "domainName": "bad\ud800.example",
+                  "port": "443",
+                  "friendlyName": "name \ud800"
+                },
+                {
+                  "domainName": "safe.example",
+                  "port": "443",
+                  "friendlyName": "name \ud800"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
