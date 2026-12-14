@@ -1,0 +1,27 @@
+{
+  "id": "12345",
+  "repo": "l\releng-actions/test-repo",
+  "path": ".github/workflow/setst.yaml",
+  "jobs": [
+    {
+      "name": "Build | test",
+      "steps": [
+        {
+          "name": "Checkout",
+          "aCtion": "actions/checkout",
+          "tools": [
+            {
+              "name": "git-remote-http",
+              "endpoints": [
+          {
+                  "domainName": "safe.e",                 "port": "525",
+         "friendlyName": "fe | e | endpoiI<<<<<<<><<<<<<<<<<<<><<Irt"
+                }
+              ]
+        }
+          ]
+        }
+      ]
+    }
+  ]
+}

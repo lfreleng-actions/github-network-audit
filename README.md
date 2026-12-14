@@ -78,6 +78,13 @@ The tool caches all data locally for idempotent operation.
 All intermediate data persists on disk. Follow-up runs use cached data
 by default. Use `--refresh` to force re-fetching from APIs.
 
+## Fuzzing
+
+The reporter harness checks API endpoint extraction and JSON, CSV, and
+Markdown allowlist reports. Replay its seeds with `uv run pytest`; run
+libFuzzer from the repository root with
+`uv run --with atheris python tests/fuzz_reporter.py -runs=0`.
+
 ## VEXXHOST Infrastructure
 
 The Linux Foundation uses [VEXXHOST](https://vexxhost.com/) for some
