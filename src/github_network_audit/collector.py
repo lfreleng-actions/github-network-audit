@@ -10,10 +10,12 @@ import logging
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
+from typing import cast
 
 import requests
 
 from .config import GITHUB_GRAPHQL_API, STEPSECURITY_API
+from .report_utils import JsonObject
 
 logger = logging.getLogger(__name__)
 
@@ -51,7 +53,7 @@ class NetworkAuditCollector:
         """
         return self.base_dir.joinpath(*parts)
 
-    def _read_cache(self, *parts: str) -> dict | list | None:
+    def _read_cache(self, *parts: str) -> object | None:
         """Read cached JSON data from disk.
 
         Args:
@@ -63,7 +65,7 @@ class NetworkAuditCollector:
         path = self._cache_path(*parts)
         if path.exists():
             try:
-                result: dict | list = json.loads(
+                result: object = json.loads(
                     path.read_text(encoding="utf-8"),
                 )
             except json.JSONDecodeError:
@@ -72,7 +74,7 @@ class NetworkAuditCollector:
             return result
         return None
 
-    def _write_cache(self, data: dict | list, *parts: str) -> Path:
+    def _write_cache(self, data: object, *parts: str) -> Path:
         """Write data to cache as JSON.
 
         Args:
@@ -90,7 +92,7 @@ class NetworkAuditCollector:
         )
         return path
 
-    def fetch_repos(self, *, refresh: bool = False) -> list[dict]:
+    def fetch_repos(self, *, refresh: bool = False) -> list[JsonObject]:
         """Fetch all repositories in the org via GitHub GraphQL.
 
         Args:
@@ -102,8 +104,9 @@ class NetworkAuditCollector:
         if not refresh:
             cached = self._read_cache("repos.json")
             if cached is not None:
-                logger.info("Using cached repos (%d repos)", len(cached))
-                return cached  # type: ignore[return-value]
+                cached_repos = cast(list[JsonObject], cached)
+                logger.info("Using cached repos (%d repos)", len(cached_repos))
+                return cached_repos
 
         if not self.github_token:
             msg = "GITHUB_TOKEN required for GraphQL API"
@@ -125,11 +128,11 @@ class NetworkAuditCollector:
             }
         }
         """
-        all_repos: list[dict] = []
+        all_repos: list[JsonObject] = []
         cursor = None
 
         while True:
-            variables: dict = {"org": self.org, "cursor": cursor}
+            variables: dict[str, object] = {"org": self.org, "cursor": cursor}
             resp = self.session.post(
                 GITHUB_GRAPHQL_API,
                 json={"query": query, "variables": variables},
@@ -159,7 +162,7 @@ class NetworkAuditCollector:
         repo: str,
         *,
         refresh: bool = False,
-    ) -> list[dict]:
+    ) -> list[JsonObject]:
         """Fetch all workflow runs for a repo from StepSecurity.
 
         Args:
@@ -172,15 +175,16 @@ class NetworkAuditCollector:
         if not refresh:
             cached = self._read_cache(repo, "runs.json")
             if cached is not None:
+                cached_runs = cast(list[JsonObject], cached)
                 logger.info(
                     "Using cached runs for %s (%d runs)",
                     repo,
-                    len(cached),
+                    len(cached_runs),
                 )
-                return cached  # type: ignore[return-value]
+                return cached_runs
 
         seen_ids: set[str] = set()
-        all_runs: list[dict] = []
+        all_runs: list[JsonObject] = []
         page = 1
 
         while True:
@@ -259,7 +263,7 @@ class NetworkAuditCollector:
         run_id: str,
         *,
         refresh: bool = False,
-    ) -> dict | None:
+    ) -> JsonObject | None:
         """Fetch detailed run data from StepSecurity.
 
         Args:
@@ -275,7 +279,7 @@ class NetworkAuditCollector:
         if not refresh:
             cached = self._read_cache(*cache_parts)
             if cached is not None:
-                return cached  # type: ignore[return-value]
+                return cast(JsonObject, cached)
 
         url = f"{STEPSECURITY_API}/github/{self.org}/{repo}/actions/runs/{run_id}"
         try:
@@ -297,7 +301,7 @@ class NetworkAuditCollector:
             )
             return None
 
-        data: dict = resp.json()
+        data: JsonObject = resp.json()
         self._write_cache(data, *cache_parts)
         return data
 
@@ -308,7 +312,7 @@ class NetworkAuditCollector:
         *,
         refresh: bool = False,
         workers: int = 8,
-    ) -> dict[str, dict | None]:
+    ) -> dict[str, JsonObject | None]:
         """Fetch multiple run details in parallel.
 
         Args:
@@ -320,7 +324,7 @@ class NetworkAuditCollector:
         Returns:
             Mapping of run_id to detail dict (or None).
         """
-        results: dict[str, dict | None] = {}
+        results: dict[str, JsonObject | None] = {}
 
         with ThreadPoolExecutor(max_workers=workers) as pool:
             futures = {

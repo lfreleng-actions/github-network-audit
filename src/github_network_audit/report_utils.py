@@ -6,8 +6,46 @@
 from __future__ import annotations
 
 import logging
+from typing import TypedDict, TypeGuard
 
 logger = logging.getLogger(__name__)
+
+JsonObject = dict[str, object]
+
+
+class EndpointRecord(TypedDict):
+    """Extracted endpoint and its workflow context."""
+
+    domain: str
+    port: str
+    friendly_name: str
+    process: str
+    step: str
+    action: str
+    job: str
+    repo: str
+    workflow: str
+    run_id: str
+    egress_policy: str
+
+
+class AllowlistEntry(TypedDict):
+    """Deduplicated endpoint data used by report writers."""
+
+    domain: str
+    port: str
+    endpoint: str
+    friendly_name: str
+    processes: list[str]
+    repos: list[str]
+    repo_count: int
+    workflows: list[str]
+    actions: list[str]
+
+
+def is_json_object(value: object) -> TypeGuard[JsonObject]:
+    """Return whether a value is a JSON object with string keys."""
+    return isinstance(value, dict) and all(isinstance(key, str) for key in value)
 
 
 def safe_text(value: object) -> str:
@@ -17,12 +55,12 @@ def safe_text(value: object) -> str:
     return value.encode("utf-8", errors="replace").decode("utf-8")
 
 
-def dict_items(value: object, field: str) -> list[dict]:
+def dict_items(value: object, field: str) -> list[JsonObject]:
     """Return dictionary items from an API list, warning about malformed data."""
     if not isinstance(value, list):
         logger.warning("Ignoring malformed %s in run detail", field)
         return []
-    items = [item for item in value if isinstance(item, dict)]
+    items = [item for item in value if is_json_object(item)]
     if len(items) != len(value):
         logger.warning("Ignoring malformed entries in %s", field)
     return items

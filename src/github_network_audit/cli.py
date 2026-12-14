@@ -125,7 +125,11 @@ def collect(
     if repo:
         repo_names = [repo]
     else:
-        repo_names = [r["name"] for r in active]
+        repo_names = []
+        for repository in active:
+            name = repository.get("name")
+            if isinstance(name, str):
+                repo_names.append(name)
 
     total = len(repo_names)
     for idx, repo_name in enumerate(repo_names, start=1):
@@ -140,13 +144,17 @@ def collect(
         )
         console.print(f"  Total runs tracked: {len(runs)}")
 
-        detail_runs = [r for r in runs if r.get("destination_count", 0) > 0]
+        detail_runs = []
+        for run in runs:
+            destination_count = run.get("destination_count", 0)
+            if isinstance(destination_count, int) and destination_count > 0:
+                detail_runs.append(run)
         console.print(
             f"  Runs with network data: {len(detail_runs)}",
         )
 
         if detail_runs:
-            run_ids = [r["id"] for r in detail_runs]
+            run_ids = [str(r["id"]) for r in detail_runs]
             collector.fetch_run_details_batch(
                 repo_name,
                 run_ids,

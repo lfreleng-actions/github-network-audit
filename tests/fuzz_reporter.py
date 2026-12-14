@@ -10,10 +10,15 @@ import io
 import json
 import sys
 import tempfile
+from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+if TYPE_CHECKING:
+    from github_network_audit.report_utils import JsonObject
+    from github_network_audit.reporter import EndpointRecord, NetworkAuditReporter
 
 _SEED_DIR = Path(__file__).with_name("fuzz_reporter_seeds")
 _CSV_FIELDS = [
@@ -27,17 +32,26 @@ _CSV_FIELDS = [
     "workflows",
     "actions",
 ]
-_REPORTER_API: tuple[Any, Any] | None = None
+_reporter_api_cache: (
+    tuple[
+        type[NetworkAuditReporter],
+        Callable[[JsonObject], list[EndpointRecord]],
+    ]
+    | None
+) = None
 
 
-def _reporter_api() -> tuple[Any, Any]:
+def _reporter_api() -> tuple[
+    type[NetworkAuditReporter],
+    Callable[[JsonObject], list[EndpointRecord]],
+]:
     """Load reporter symbols lazily so Atheris can instrument their module."""
-    global _REPORTER_API
-    if _REPORTER_API is None:
+    global _reporter_api_cache
+    if _reporter_api_cache is None:
         from github_network_audit.reporter import NetworkAuditReporter, extract_endpoints_from_run
 
-        _REPORTER_API = (NetworkAuditReporter, extract_endpoints_from_run)
-    return _REPORTER_API
+        _reporter_api_cache = (NetworkAuditReporter, extract_endpoints_from_run)
+    return _reporter_api_cache
 
 
 def _text(value: object) -> str:
@@ -47,7 +61,7 @@ def _text(value: object) -> str:
     return value.encode("utf-8", errors="replace").decode("utf-8")
 
 
-def _expected_endpoints(run_detail: object) -> list[dict[str, str]]:
+def _expected_endpoints(run_detail: object) -> list[EndpointRecord]:
     """Derive extracted endpoints directly from the decoded API object."""
     if not isinstance(run_detail, dict):
         return []
@@ -59,7 +73,7 @@ def _expected_endpoints(run_detail: object) -> list[dict[str, str]]:
     if not isinstance(jobs, list):
         return []
 
-    expected: list[dict[str, str]] = []
+    expected: list[EndpointRecord] = []
     for job in jobs:
         if not isinstance(job, dict):
             continue
@@ -101,14 +115,20 @@ def _expected_endpoints(run_detail: object) -> list[dict[str, str]]:
     return expected
 
 
-def _expected_allowlist(endpoints: list[dict[str, str]]) -> list[dict[str, Any]]:
+def _expected_allowlist(endpoints: Sequence[object]) -> list[dict[str, Any]]:
     """Independently build the allowlist specified by the raw endpoint values."""
+    from github_network_audit.report_utils import is_json_object
+
     grouped: dict[tuple[str, str], dict[str, Any]] = {}
     for endpoint in endpoints:
-        domain = endpoint["domain"]
-        port = endpoint["port"]
+        if not is_json_object(endpoint):
+            continue
+        domain = endpoint.get("domain")
+        port = endpoint.get("port")
         if (
-            not domain
+            not isinstance(domain, str)
+            or not isinstance(port, str)
+            or not domain
             or "${{" in domain
             or any(not char.isprintable() or char.isspace() or char in "|`\\\\" for char in domain)
             or not port.isascii()
@@ -323,17 +343,17 @@ def _fuzz_one_input(data: bytes) -> None:
     reporter_type, extract = _reporter_api()
     endpoints = extract(run_detail)
     reporter = reporter_type(org="fuzz", output_dir=Path(tempfile.gettempdir()))
-    allowlist = reporter._build_allowlist(endpoints)
+    allowlist = reporter._build_allowlist(endpoints)  # pyright: ignore[reportPrivateUsage]  # Exercise reporter output.
     with tempfile.TemporaryDirectory() as temporary_directory:
         root = Path(temporary_directory)
         markdown_path = root / "allowlist.md"
         csv_path = root / "allowlist.csv"
         endpoints_path = root / "all_endpoints.json"
         allowlist_path = root / "allowlist.json"
-        reporter._write_markdown(allowlist, markdown_path)
-        reporter._write_csv(allowlist, csv_path)
-        reporter._write_json(endpoints, endpoints_path)
-        reporter._write_json(allowlist, allowlist_path)
+        reporter._write_markdown(allowlist, markdown_path)  # pyright: ignore[reportPrivateUsage]  # Exercise report output.
+        reporter._write_csv(allowlist, csv_path)  # pyright: ignore[reportPrivateUsage]  # Exercise report output.
+        reporter._write_json(endpoints, endpoints_path)  # pyright: ignore[reportPrivateUsage]  # Exercise JSON output.
+        reporter._write_json(allowlist, allowlist_path)  # pyright: ignore[reportPrivateUsage]  # Exercise JSON output.
         check_report(
             _loads(data),
             endpoints,

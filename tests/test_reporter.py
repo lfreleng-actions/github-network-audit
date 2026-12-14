@@ -97,7 +97,7 @@ class TestExtractEndpoints:
 
     def test_step_without_tools(self) -> None:
         """Verify steps with no tools produce no endpoints."""
-        run: dict = {
+        run: dict[str, object] = {
             "jobs": [{"steps": [{"tools": []}]}],
         }
         endpoints = extract_endpoints_from_run(run)
@@ -136,7 +136,7 @@ class TestBuildAllowlist:
                 "action": "actions/setup-node",
             },
         ]
-        allowlist = reporter._build_allowlist(endpoints)
+        allowlist = reporter._build_allowlist(endpoints)  # pyright: ignore[reportPrivateUsage]  # Test allowlist behavior.
         assert len(allowlist) == 1
         entry = allowlist[0]
         assert entry["endpoint"] == "github.com:443"
@@ -173,7 +173,7 @@ class TestBuildAllowlist:
                 "action": "",
             },
         ]
-        allowlist = reporter._build_allowlist(endpoints)
+        allowlist = reporter._build_allowlist(endpoints)  # pyright: ignore[reportPrivateUsage]  # Test allowlist behavior.
         assert allowlist[0]["domain"] == "github.com"
         assert allowlist[1]["domain"] == "pypi.org"
 
