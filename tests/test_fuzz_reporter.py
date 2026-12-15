@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from github_network_audit.reporter import NetworkAuditReporter, extract_endpoints_from_run
+from github_network_audit.reporter import EndpointRecord, NetworkAuditReporter, extract_endpoints_from_run
 from tests import fuzz_reporter
 from tests.fuzz_reporter import check_report, fuzz_one_input
 
@@ -38,7 +38,7 @@ def test_collector_skips_non_object_cached_runs(tmp_path: Path) -> None:
     )
 
     reporter = NetworkAuditReporter(org="test-org", output_dir=tmp_path)
-    endpoints = reporter._collect_all_endpoints()
+    endpoints = reporter._collect_all_endpoints()  # pyright: ignore[reportPrivateUsage]  # Test cache recovery.
 
     assert len(endpoints) == 1
     assert endpoints[0]["domain"] == "example.org"
@@ -56,7 +56,7 @@ def test_collector_skips_cached_runs_with_oversized_numeric_ids(tmp_path: Path) 
     )
 
     reporter = NetworkAuditReporter(org="test-org", output_dir=tmp_path)
-    endpoints = reporter._collect_all_endpoints()
+    endpoints = reporter._collect_all_endpoints()  # pyright: ignore[reportPrivateUsage]  # Test cache recovery.
 
     assert len(endpoints) == 1
     assert endpoints[0]["domain"] == "example.org"
@@ -140,11 +140,11 @@ def test_oracle_rejects_a_wrong_markdown_report(tmp_path: Path) -> None:
     }
     endpoints = extract_endpoints_from_run(run_detail)
     reporter = NetworkAuditReporter(org="test", output_dir=tmp_path)
-    allowlist = reporter._build_allowlist(endpoints)
+    allowlist = reporter._build_allowlist(endpoints)  # pyright: ignore[reportPrivateUsage]  # Test report components.
     markdown_path = tmp_path / "allowlist.md"
     csv_path = tmp_path / "allowlist.csv"
-    reporter._write_markdown(allowlist, markdown_path)
-    reporter._write_csv(allowlist, csv_path)
+    reporter._write_markdown(allowlist, markdown_path)  # pyright: ignore[reportPrivateUsage]  # Test report output.
+    reporter._write_csv(allowlist, csv_path)  # pyright: ignore[reportPrivateUsage]  # Test report output.
     markdown = markdown_path.read_bytes().decode("utf-8")
     csv_text = csv_path.read_bytes().decode("utf-8")
 
@@ -212,7 +212,7 @@ def test_large_numeric_id_uses_stable_integer_limit(limit: int, monkeypatch: pyt
 def test_oracle_rejects_extractor_that_mutates_input(monkeypatch: pytest.MonkeyPatch) -> None:
     """The oracle derives expected endpoints from an untouched JSON decode."""
 
-    def mutating_extractor(run_detail: dict) -> list[dict]:
+    def mutating_extractor(run_detail: dict[str, object]) -> list[EndpointRecord]:
         run_detail.clear()
         return []
 
@@ -291,4 +291,4 @@ def test_oracle_rejects_actions_expression_domain() -> None:
         "egress_policy": "",
     }
 
-    assert fuzz_reporter._expected_allowlist([endpoint]) == []
+    assert fuzz_reporter._expected_allowlist([endpoint]) == []  # pyright: ignore[reportPrivateUsage]  # Test oracle edge case.

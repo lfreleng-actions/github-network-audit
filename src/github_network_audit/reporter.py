@@ -9,14 +9,36 @@ import csv
 import io
 import json
 import logging
+from collections.abc import Sequence
 from pathlib import Path
+from typing import TypedDict
 
-from .report_utils import dict_items, escape_markdown_cell, safe_text, valid_endpoint
+from .report_utils import (
+    AllowlistEntry,
+    EndpointRecord,
+    dict_items,
+    escape_markdown_cell,
+    is_json_object,
+    safe_text,
+    valid_endpoint,
+)
 
 logger = logging.getLogger(__name__)
 
 
-def extract_endpoints_from_run(run_detail: dict) -> list[dict]:
+class _EndpointGroup(TypedDict):
+    """Mutable values accumulated while deduplicating endpoints."""
+
+    domain: str
+    port: str
+    friendly_name: str
+    processes: set[str]
+    repos: set[str]
+    workflows: set[str]
+    actions: set[str]
+
+
+def extract_endpoints_from_run(run_detail: object) -> list[EndpointRecord]:
     """Extract network endpoints from a single run detail.
 
     Args:
@@ -29,7 +51,7 @@ def extract_endpoints_from_run(run_detail: dict) -> list[dict]:
         logger.warning("Ignoring non-object run detail")
         return []
 
-    endpoints: list[dict] = []
+    endpoints: list[EndpointRecord] = []
     repo = safe_text(run_detail.get("repo", ""))
     workflow = safe_text(run_detail.get("path", ""))
     run_id = safe_text(str(run_detail.get("id", "")))
@@ -83,7 +105,7 @@ class NetworkAuditReporter:
     def _collect_all_endpoints(
         self,
         repo_filter: str | None = None,
-    ) -> list[dict]:
+    ) -> list[EndpointRecord]:
         """Extract endpoints from all cached run detail files.
 
         Args:
@@ -92,7 +114,7 @@ class NetworkAuditReporter:
         Returns:
             List of all endpoint records.
         """
-        endpoints: list[dict] = []
+        endpoints: list[EndpointRecord] = []
 
         if not self.base_dir.exists():
             logger.warning("No cached data at %s", self.base_dir)
@@ -134,8 +156,8 @@ class NetworkAuditReporter:
 
     def _build_allowlist(
         self,
-        endpoints: list[dict],
-    ) -> list[dict]:
+        endpoints: Sequence[object],
+    ) -> list[AllowlistEntry]:
         """Build a deduplicated allowlist from raw endpoints.
 
         Args:
@@ -144,10 +166,10 @@ class NetworkAuditReporter:
         Returns:
             Sorted, deduplicated allowlist entries.
         """
-        seen: dict[tuple[str, str], dict] = {}
+        seen: dict[tuple[str, str], _EndpointGroup] = {}
 
         for ep in endpoints:
-            if not isinstance(ep, dict):
+            if not is_json_object(ep):
                 logger.warning("Ignoring malformed endpoint record")
                 continue
             domain = ep.get("domain", "")
@@ -168,20 +190,20 @@ class NetworkAuditReporter:
                 }
 
             entry = seen[key]
-            for field, collection in (
-                ("process", "processes"),
-                ("repo", "repos"),
-                ("workflow", "workflows"),
-                ("action", "actions"),
+            for field, values in (
+                ("process", entry["processes"]),
+                ("repo", entry["repos"]),
+                ("workflow", entry["workflows"]),
+                ("action", entry["actions"]),
             ):
                 value = safe_text(ep.get(field, ""))
                 if value:
-                    entry[collection].add(value)
+                    values.add(value)
             friendly_name = safe_text(ep.get("friendly_name", ""))
             if friendly_name and not entry["friendly_name"]:
                 entry["friendly_name"] = friendly_name
 
-        result = []
+        result: list[AllowlistEntry] = []
         for entry in sorted(
             seen.values(),
             key=lambda x: (x["domain"], x["port"]),
@@ -202,7 +224,7 @@ class NetworkAuditReporter:
 
         return result
 
-    def _write_json(self, data: list[dict], path: Path) -> None:
+    def _write_json(self, data: object, path: Path) -> None:
         """Write data as JSON.
 
         Args:
@@ -216,7 +238,7 @@ class NetworkAuditReporter:
         )
         logger.info("Wrote JSON report: %s", path)
 
-    def _write_csv(self, allowlist: list[dict], path: Path) -> None:
+    def _write_csv(self, allowlist: Sequence[AllowlistEntry], path: Path) -> None:
         """Write allowlist as CSV.
 
         Args:
@@ -254,7 +276,7 @@ class NetworkAuditReporter:
 
     def _write_markdown(
         self,
-        allowlist: list[dict],
+        allowlist: Sequence[AllowlistEntry],
         path: Path,
     ) -> None:
         """Write allowlist as Markdown with harden-runner config.
@@ -310,7 +332,7 @@ class NetworkAuditReporter:
 
         lines.append("## Per-Repository Breakdown")
         lines.append("")
-        repo_endpoints: dict[str, list[dict]] = {}
+        repo_endpoints: dict[str, list[AllowlistEntry]] = {}
         for entry in allowlist:
             for repo in entry["repos"]:
                 if repo not in repo_endpoints:
@@ -334,7 +356,7 @@ class NetworkAuditReporter:
         self,
         output_format: str = "all",
         repo_filter: str | None = None,
-    ) -> list[dict]:
+    ) -> list[AllowlistEntry]:
         """Generate reports from cached data.
 
         Args:
