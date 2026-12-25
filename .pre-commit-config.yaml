@@ -4,8 +4,10 @@
 
 ci:
   autofix_prs: false
-  # pre-commit.ci sandbox prevents network calls; disable gha-workflow-linter
-  skip: [gha-workflow-linter]
+  # pre-commit.ci sandbox prevents network calls; disable gha-workflow-linter.
+  # basedpyright's environment, with its additional_dependencies, exceeds
+  # pre-commit.ci's 250 MiB tier; the organisation Linting workflow runs it.
+  skip: [gha-workflow-linter, basedpyright]
   autofix_commit_msg: |
     Chore: pre-commit autofixes
 
